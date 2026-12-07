@@ -19,7 +19,7 @@ RUN CGO_ENABLED=0 go build \
     -o /controller ./cmd/controller
 
 # Runtime image
-FROM alpine:3.24
+FROM alpine:3.25
 RUN adduser -D -H ghostfleet \
     && mkdir -p /var/lib/ghostfleet \
     && chown ghostfleet /var/lib/ghostfleet
