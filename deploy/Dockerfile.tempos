@@ -17,7 +17,7 @@ RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build \
     -o /agent ./cmd/agent
 
 # Kernel + initramfs assembly
-FROM alpine:3.24 AS build
+FROM alpine:3.25 AS build
 RUN apk add --no-cache linux-virt kmod cpio
 COPY deploy/tempos-init.sh /tmp/init
 COPY --from=agent /agent /tmp/agent
@@ -51,6 +51,6 @@ RUN set -e; \
     ls -lh /artifacts
 
 # Artifact carrier: copies artifacts into the mounted images volume.
-FROM alpine:3.24
+FROM alpine:3.25
 COPY --from=build /artifacts /artifacts
 CMD ["sh", "-c", "cp -v /artifacts/* /out/ && echo 'temp OS artifacts installed'"]
