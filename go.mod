@@ -4,7 +4,7 @@ go 1.26.4
 
 require (
 	github.com/vmware/govmomi v0.56.2
-	modernc.org/sqlite v1.62.0
+	modernc.org/sqlite v1.64.0
 )
 
 require (
