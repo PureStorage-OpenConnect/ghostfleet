@@ -21,11 +21,12 @@ updates:
       web-dependencies:
         patterns: ["*"]
     ignore:
-      # TypeScript 7.0 (the Go-native compiler) no longer exports lib/tsc,
-      # which vue-tsc resolves at startup, so `vue-tsc -b` crashes. Skip 7.0.x
-      # only; 7.1 is expected to work with vue-tsc and will be proposed again.
+      # TypeScript 7 (the Go-native compiler) no longer exports lib/tsc,
+      # which vue-tsc resolves at startup, so `vue-tsc -b` crashes (seen with
+      # 7.0.x and again with 7.1.2 alongside vue-tsc 3.4.3). Skip TypeScript
+      # majors until vue-tsc supports 7, then drop this rule.
       - dependency-name: typescript
-        versions: ["7.0.x"]
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: github-actions
     directory: /
