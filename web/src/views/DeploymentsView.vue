@@ -912,6 +912,23 @@ const runStatusClass: Record<string, string> = {
   pending: 'text-slate-400',
 }
 
+// Active deployments on top, torn-down ones in a separate archive table
+// below (most recently torn down first) so their run history stays reachable.
+const deploymentSections = computed(() => [
+  {
+    key: 'active',
+    title: 'Active deployments',
+    items: deployments.value.filter((d) => d.status !== 'deleted'),
+  },
+  {
+    key: 'past',
+    title: 'Past deployments',
+    items: deployments.value
+      .filter((d) => d.status === 'deleted')
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
+  },
+])
+
 const statusClass: Record<string, string> = {
   new: 'bg-slate-100 text-slate-600',
   deploying: 'bg-amber-100 text-amber-700 animate-pulse',
@@ -1394,325 +1411,340 @@ const labelClass = 'block text-xs font-medium text-slate-500 mb-1'
       </div>
     </div>
 
-    <div class="overflow-hidden rounded-xl border border-slate-200 bg-white">
-      <table class="w-full text-sm">
-        <thead class="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-400">
-          <tr>
-            <th class="px-4 py-3">Name</th>
-            <th class="px-4 py-3">Status</th>
-            <th class="px-4 py-3">VMs</th>
-            <th class="px-4 py-3">Data total</th>
-            <th class="px-4 py-3">Profile</th>
-            <th class="px-4 py-3"></th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-if="deployments.length === 0">
-            <td colspan="6" class="px-4 py-8 text-center text-slate-400">No deployments yet.</td>
-          </tr>
-          <template v-for="d in deployments" :key="d.id">
-            <tr class="border-t border-slate-100">
-              <td class="px-4 py-3 font-medium">
-                {{ d.name }}
-                <span
-                  v-if="d.origin === 'adopted'"
-                  class="ml-1 rounded-full bg-sky-100 px-2 py-0.5 text-xs font-normal text-sky-700"
-                  title="Built from discovered VMs (e.g. a backup restore); not reconciled from a fleet shape"
-                >
-                  adopted
-                </span>
-              </td>
-              <td class="px-4 py-3">
-                <span class="rounded-full px-2 py-0.5 text-xs" :class="statusClass[d.status]">
-                  {{ d.status }}
-                </span>
-              </td>
-              <td class="px-4 py-3">
-                <button class="text-slate-700 underline decoration-dotted" @click="toggleVMs(d)">
-                  {{ d.spec.vmCount }}
-                </button>
-              </td>
-              <td class="px-4 py-3">
-                {{ d.spec.vmCount * d.spec.disksPerVM * d.spec.dataPerDiskGiB }} GiB
-              </td>
-              <td class="px-4 py-3 text-slate-500">
-                {{ d.profileVersion ? `v${d.profileVersion}` : '—' }}
-              </td>
-              <td class="px-4 py-3 text-right whitespace-nowrap">
-                <button
-                  class="text-slate-500 hover:text-slate-900"
-                  :class="{ 'font-medium text-red-500': d.status === 'error' }"
-                  @click="toggleRuns(d)"
-                >
-                  {{ d.status === 'error' ? 'Why?' : 'Runs' }}
-                </button>
-                <button class="ml-3 text-slate-500 hover:text-slate-900" @click="toggleApi(d)">API</button>
-                <button
-                  v-if="d.status !== 'deleted' && d.status !== 'deleting'"
-                  class="ml-3 text-slate-500 hover:text-slate-900"
-                  @click="toggleSchedules(d)"
-                >
-                  Schedules
-                </button>
-                <!-- Adopted deployments are never reconciled (their VMs joined
-                     via adoption) and never re-filled (that would wipe the
-                     restored data) — verify/incremental/power/teardown apply. -->
-                <button
-                  v-if="d.origin !== 'adopted' && (d.status === 'new' || d.status === 'error' || d.status === 'ready')"
-                  class="ml-3 text-emerald-600 hover:text-emerald-800"
-                  @click="deploy(d)"
-                >
-                  {{ d.status === 'error' ? 'Retry' : d.status === 'ready' ? 'Reconcile' : 'Deploy' }}
-                </button>
-                <template v-if="d.status === 'ready'">
-                  <button
-                    v-if="d.origin !== 'adopted'"
-                    class="ml-3 text-sky-600 hover:text-sky-800"
-                    @click="fill(d, 'initial-fill')"
-                  >
-                    Fill
-                  </button>
-                  <!-- Incremental/verify need existing data: a prior fill, or
-                       adopted (restored) disks. -->
-                  <button
-                    v-if="d.filled || d.origin === 'adopted'"
-                    class="ml-3 text-sky-600 hover:text-sky-800"
-                    @click="fill(d, 'incremental')"
-                  >
-                    Incremental
-                  </button>
-                  <button
-                    v-if="d.filled || d.origin === 'adopted'"
-                    class="ml-3 text-violet-600 hover:text-violet-800"
-                    title="Read all generated data back and check it against the on-disk checksum manifests"
-                    @click="fill(d, 'verify')"
-                  >
-                    Verify
-                  </button>
-                  <button
-                    v-if="d.origin !== 'adopted'"
-                    class="ml-3 text-slate-500 hover:text-slate-900"
-                    @click="openScaleUp(d)"
-                  >
-                    Scale up
-                  </button>
-                  <button class="ml-3 text-slate-500 hover:text-slate-900" @click="power(d, true)">
-                    Power on
-                  </button>
-                  <button class="ml-3 text-slate-500 hover:text-slate-900" @click="power(d, false)">
-                    Power off
-                  </button>
-                </template>
-                <button
-                  v-if="d.running"
-                  class="ml-3 text-orange-600 hover:text-orange-800"
-                  @click="cancelJob(d)"
-                >
-                  Cancel
-                </button>
-                <button
-                  v-if="d.status !== 'deleted' && d.status !== 'deleting'"
-                  class="ml-3 text-red-400 hover:text-red-600"
-                  @click="teardown(d)"
-                >
-                  Tear down
-                </button>
-              </td>
+    <template v-for="sec in deploymentSections" :key="sec.key">
+      <h3
+        v-if="sec.key === 'active' || sec.items.length > 0"
+        class="mt-6 mb-2 text-sm font-semibold text-slate-600"
+      >
+        {{ sec.title }}
+        <span class="ml-1 font-normal text-slate-400">{{ sec.items.length }}</span>
+      </h3>
+      <p v-if="sec.key === 'past' && sec.items.length > 0" class="-mt-1 mb-2 text-xs text-slate-400">
+        Torn down. VMs and disks are gone, run history is kept.
+      </p>
+      <div
+        v-if="sec.key === 'active' || sec.items.length > 0"
+        class="overflow-hidden rounded-xl border border-slate-200 bg-white"
+      >
+        <table class="w-full text-sm">
+          <thead class="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-400">
+            <tr>
+              <th class="px-4 py-3">Name</th>
+              <th class="px-4 py-3">Status</th>
+              <th class="px-4 py-3">VMs</th>
+              <th class="px-4 py-3">Data total</th>
+              <th class="px-4 py-3">Profile</th>
+              <th class="px-4 py-3"></th>
             </tr>
-            <tr v-if="expandedVMs[d.id]" class="border-t border-slate-50 bg-slate-50">
-              <td colspan="6" class="px-6 py-3">
-                <p v-if="expandedVMs[d.id]!.length === 0" class="text-xs text-slate-400">
-                  No VMs on the hypervisor (yet).
-                </p>
-                <div v-else class="space-y-1.5">
-                  <p
-                    v-if="needsDataReport(d, expandedVMs[d.id]!)"
-                    class="mb-2 text-xs text-amber-700"
+          </thead>
+          <tbody>
+            <tr v-if="sec.items.length === 0">
+              <td colspan="6" class="px-4 py-8 text-center text-slate-400">No active deployments.</td>
+            </tr>
+            <template v-for="d in sec.items" :key="d.id">
+              <tr class="border-t border-slate-100" :class="{ 'text-slate-500': sec.key === 'past' }">
+                <td class="px-4 py-3 font-medium">
+                  {{ d.name }}
+                  <span
+                    v-if="d.origin === 'adopted'"
+                    class="ml-1 rounded-full bg-sky-100 px-2 py-0.5 text-xs font-normal text-sky-700"
+                    title="Built from discovered VMs (e.g. a backup restore); not reconciled from a fleet shape"
                   >
-                    Not filled as far as this controller knows. If these disks already hold
-                    GhostFleet data (a re-installed controller, or VMs adopted on deploy), power the
-                    fleet on: the agents report their disks at boot and the incremental and verify
-                    actions unlock — no re-fill needed.
-                  </p>
-                  <div
-                    v-for="vm in expandedVMs[d.id]"
-                    :key="vm.id"
-                    class="flex items-center gap-3 text-xs"
+                    adopted
+                  </span>
+                </td>
+                <td class="px-4 py-3">
+                  <span class="rounded-full px-2 py-0.5 text-xs" :class="statusClass[d.status]">
+                    {{ d.status }}
+                  </span>
+                </td>
+                <td class="px-4 py-3">
+                  <button class="text-slate-700 underline decoration-dotted" @click="toggleVMs(d)">
+                    {{ d.spec.vmCount }}
+                  </button>
+                </td>
+                <td class="px-4 py-3">
+                  {{ d.spec.vmCount * d.spec.disksPerVM * d.spec.dataPerDiskGiB }} GiB
+                </td>
+                <td class="px-4 py-3 text-slate-500">
+                  {{ d.profileVersion ? `v${d.profileVersion}` : '—' }}
+                </td>
+                <td class="px-4 py-3 text-right whitespace-nowrap">
+                  <button
+                    class="text-slate-500 hover:text-slate-900"
+                    :class="{ 'font-medium text-red-500': d.status === 'error' }"
+                    @click="toggleRuns(d)"
                   >
-                    <span class="w-40 shrink-0 font-mono text-slate-600">{{ vm.name }}</span>
-                    <span class="w-28 shrink-0 text-slate-500"
-                      >{{ vm.diskCount }}×{{ vm.diskSizeGiB }} GiB</span
-                    >
-                    <span class="w-24 shrink-0" :class="agentBadge(vm).cls">{{
-                      agentBadge(vm).label
-                    }}</span>
-                    <span
-                      class="w-24 shrink-0"
-                      :class="dataBadge(vm).cls"
-                      :title="dataBadge(vm).title"
-                      >{{ dataBadge(vm).label }}</span
-                    >
+                    {{ d.status === 'error' ? 'Why?' : 'Runs' }}
+                  </button>
+                  <button class="ml-3 text-slate-500 hover:text-slate-900" @click="toggleApi(d)">API</button>
+                  <button
+                    v-if="d.status !== 'deleted' && d.status !== 'deleting'"
+                    class="ml-3 text-slate-500 hover:text-slate-900"
+                    @click="toggleSchedules(d)"
+                  >
+                    Schedules
+                  </button>
+                  <!-- Adopted deployments are never reconciled (their VMs joined
+                       via adoption) and never re-filled (that would wipe the
+                       restored data) — verify/incremental/power/teardown apply. -->
+                  <button
+                    v-if="d.origin !== 'adopted' && (d.status === 'new' || d.status === 'error' || d.status === 'ready')"
+                    class="ml-3 text-emerald-600 hover:text-emerald-800"
+                    @click="deploy(d)"
+                  >
+                    {{ d.status === 'error' ? 'Retry' : d.status === 'ready' ? 'Reconcile' : 'Deploy' }}
+                  </button>
+                  <template v-if="d.status === 'ready'">
                     <button
-                      class="shrink-0 text-slate-400 hover:text-slate-700"
-                      title="View serial console"
-                      @click="openConsole(vm)"
+                      v-if="d.origin !== 'adopted'"
+                      class="ml-3 text-sky-600 hover:text-sky-800"
+                      @click="fill(d, 'initial-fill')"
                     >
-                      console
+                      Fill
                     </button>
-                    <!-- Fill progress bar (when a run has touched this VM) -->
-                    <div v-if="vm.fillStatus" class="flex flex-1 items-center gap-2">
-                      <div class="h-2 flex-1 overflow-hidden rounded-full bg-slate-200">
-                        <div
-                          class="h-full transition-all"
-                          :class="fillBar(vm).cls"
-                          :style="{ width: fillBar(vm).pct + '%' }"
-                        />
+                    <!-- Incremental/verify need existing data: a prior fill, or
+                         adopted (restored) disks. -->
+                    <button
+                      v-if="d.filled || d.origin === 'adopted'"
+                      class="ml-3 text-sky-600 hover:text-sky-800"
+                      @click="fill(d, 'incremental')"
+                    >
+                      Incremental
+                    </button>
+                    <button
+                      v-if="d.filled || d.origin === 'adopted'"
+                      class="ml-3 text-violet-600 hover:text-violet-800"
+                      title="Read all generated data back and check it against the on-disk checksum manifests"
+                      @click="fill(d, 'verify')"
+                    >
+                      Verify
+                    </button>
+                    <button
+                      v-if="d.origin !== 'adopted'"
+                      class="ml-3 text-slate-500 hover:text-slate-900"
+                      @click="openScaleUp(d)"
+                    >
+                      Scale up
+                    </button>
+                    <button class="ml-3 text-slate-500 hover:text-slate-900" @click="power(d, true)">
+                      Power on
+                    </button>
+                    <button class="ml-3 text-slate-500 hover:text-slate-900" @click="power(d, false)">
+                      Power off
+                    </button>
+                  </template>
+                  <button
+                    v-if="d.running"
+                    class="ml-3 text-orange-600 hover:text-orange-800"
+                    @click="cancelJob(d)"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    v-if="d.status !== 'deleted' && d.status !== 'deleting'"
+                    class="ml-3 text-red-400 hover:text-red-600"
+                    @click="teardown(d)"
+                  >
+                    Tear down
+                  </button>
+                </td>
+              </tr>
+              <tr v-if="expandedVMs[d.id]" class="border-t border-slate-50 bg-slate-50">
+                <td colspan="6" class="px-6 py-3">
+                  <p v-if="expandedVMs[d.id]!.length === 0" class="text-xs text-slate-400">
+                    No VMs on the hypervisor (yet).
+                  </p>
+                  <div v-else class="space-y-1.5">
+                    <p
+                      v-if="needsDataReport(d, expandedVMs[d.id]!)"
+                      class="mb-2 text-xs text-amber-700"
+                    >
+                      Not filled as far as this controller knows. If these disks already hold
+                      GhostFleet data (a re-installed controller, or VMs adopted on deploy), power the
+                      fleet on: the agents report their disks at boot and the incremental and verify
+                      actions unlock — no re-fill needed.
+                    </p>
+                    <div
+                      v-for="vm in expandedVMs[d.id]"
+                      :key="vm.id"
+                      class="flex items-center gap-3 text-xs"
+                    >
+                      <span class="w-40 shrink-0 font-mono text-slate-600">{{ vm.name }}</span>
+                      <span class="w-28 shrink-0 text-slate-500"
+                        >{{ vm.diskCount }}×{{ vm.diskSizeGiB }} GiB</span
+                      >
+                      <span class="w-24 shrink-0" :class="agentBadge(vm).cls">{{
+                        agentBadge(vm).label
+                      }}</span>
+                      <span
+                        class="w-24 shrink-0"
+                        :class="dataBadge(vm).cls"
+                        :title="dataBadge(vm).title"
+                        >{{ dataBadge(vm).label }}</span
+                      >
+                      <button
+                        class="shrink-0 text-slate-400 hover:text-slate-700"
+                        title="View serial console"
+                        @click="openConsole(vm)"
+                      >
+                        console
+                      </button>
+                      <!-- Fill progress bar (when a run has touched this VM) -->
+                      <div v-if="vm.fillStatus" class="flex flex-1 items-center gap-2">
+                        <div class="h-2 flex-1 overflow-hidden rounded-full bg-slate-200">
+                          <div
+                            class="h-full transition-all"
+                            :class="fillBar(vm).cls"
+                            :style="{ width: fillBar(vm).pct + '%' }"
+                          />
+                        </div>
+                        <span class="w-56 shrink-0 font-mono text-slate-500">{{ fillBar(vm).label }}</span>
                       </div>
-                      <span class="w-56 shrink-0 font-mono text-slate-500">{{ fillBar(vm).label }}</span>
                     </div>
                   </div>
-                </div>
-              </td>
-            </tr>
-            <tr v-if="expandedSchedules[d.id]" class="border-t border-slate-50 bg-slate-50">
-              <td colspan="6" class="px-6 py-3">
-                <div class="mb-2 flex items-center justify-between">
-                  <p class="text-xs text-slate-500">
-                    Timer-based runs. Fires while another job is running are retried for up to an
-                    hour, then skipped; a fire missed while the controller was down is caught up
-                    once on start.
+                </td>
+              </tr>
+              <tr v-if="expandedSchedules[d.id]" class="border-t border-slate-50 bg-slate-50">
+                <td colspan="6" class="px-6 py-3">
+                  <div class="mb-2 flex items-center justify-between">
+                    <p class="text-xs text-slate-500">
+                      Timer-based runs. Fires while another job is running are retried for up to an
+                      hour, then skipped; a fire missed while the controller was down is caught up
+                      once on start.
+                    </p>
+                    <button
+                      class="shrink-0 text-xs font-medium text-sky-600 hover:text-sky-800"
+                      @click="openScheduleDialog(d)"
+                    >
+                      Add schedule…
+                    </button>
+                  </div>
+                  <p v-if="expandedSchedules[d.id]!.length === 0" class="text-xs text-slate-400">
+                    No schedules yet.
                   </p>
-                  <button
-                    class="shrink-0 text-xs font-medium text-sky-600 hover:text-sky-800"
-                    @click="openScheduleDialog(d)"
-                  >
-                    Add schedule…
-                  </button>
-                </div>
-                <p v-if="expandedSchedules[d.id]!.length === 0" class="text-xs text-slate-400">
-                  No schedules yet.
-                </p>
-                <table v-else class="w-full text-xs">
-                  <tbody>
-                    <tr v-for="sc in expandedSchedules[d.id]" :key="sc.id" class="align-top">
-                      <td class="py-1 pr-4 font-medium whitespace-nowrap" :class="{ 'text-slate-400': !sc.enabled }">
-                        {{ scheduleActionLabels[sc.action] }}
-                      </td>
-                      <td class="py-1 pr-4 whitespace-nowrap text-slate-600" :class="{ 'text-slate-400': !sc.enabled }">
-                        {{ scheduleWhen(sc) }}
-                      </td>
-                      <td class="py-1 pr-4 whitespace-nowrap text-slate-500">
-                        <template v-if="!sc.enabled">paused</template>
-                        <template v-else-if="sc.nextRunAt" >
-                          <span :title="fmtTime(sc.nextRunAt)">{{ relTime(sc.nextRunAt) }}</span>
-                        </template>
-                        <template v-else>—</template>
-                      </td>
-                      <td
-                        class="py-1 pr-4 font-mono"
-                        :class="sc.lastResult && sc.lastResult !== 'fired' ? 'text-amber-600' : 'text-slate-400'"
-                        :title="sc.lastFiredAt ? `last attempt ${fmtTime(sc.lastFiredAt)}` : ''"
-                      >
-                        {{ sc.lastResult || 'never fired' }}
-                      </td>
-                      <td class="py-1 whitespace-nowrap text-right">
-                        <button
-                          class="mr-3 text-slate-500 hover:text-slate-900"
-                          @click="openScheduleEdit(d, sc)"
+                  <table v-else class="w-full text-xs">
+                    <tbody>
+                      <tr v-for="sc in expandedSchedules[d.id]" :key="sc.id" class="align-top">
+                        <td class="py-1 pr-4 font-medium whitespace-nowrap" :class="{ 'text-slate-400': !sc.enabled }">
+                          {{ scheduleActionLabels[sc.action] }}
+                        </td>
+                        <td class="py-1 pr-4 whitespace-nowrap text-slate-600" :class="{ 'text-slate-400': !sc.enabled }">
+                          {{ scheduleWhen(sc) }}
+                        </td>
+                        <td class="py-1 pr-4 whitespace-nowrap text-slate-500">
+                          <template v-if="!sc.enabled">paused</template>
+                          <template v-else-if="sc.nextRunAt" >
+                            <span :title="fmtTime(sc.nextRunAt)">{{ relTime(sc.nextRunAt) }}</span>
+                          </template>
+                          <template v-else>—</template>
+                        </td>
+                        <td
+                          class="py-1 pr-4 font-mono"
+                          :class="sc.lastResult && sc.lastResult !== 'fired' ? 'text-amber-600' : 'text-slate-400'"
+                          :title="sc.lastFiredAt ? `last attempt ${fmtTime(sc.lastFiredAt)}` : ''"
                         >
-                          Edit
-                        </button>
-                        <button
-                          class="text-slate-500 hover:text-slate-900"
-                          @click="toggleSchedule(d, sc)"
+                          {{ sc.lastResult || 'never fired' }}
+                        </td>
+                        <td class="py-1 whitespace-nowrap text-right">
+                          <button
+                            class="mr-3 text-slate-500 hover:text-slate-900"
+                            @click="openScheduleEdit(d, sc)"
+                          >
+                            Edit
+                          </button>
+                          <button
+                            class="text-slate-500 hover:text-slate-900"
+                            @click="toggleSchedule(d, sc)"
+                          >
+                            {{ sc.enabled ? 'Pause' : 'Resume' }}
+                          </button>
+                          <button
+                            class="ml-3 text-red-400 hover:text-red-600"
+                            @click="removeSchedule(d, sc)"
+                          >
+                            Delete
+                          </button>
+                        </td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </td>
+              </tr>
+              <tr v-if="expandedRuns[d.id]" class="border-t border-slate-50 bg-slate-50">
+                <td colspan="6" class="px-6 py-3">
+                  <p v-if="expandedRuns[d.id]!.length === 0" class="text-xs text-slate-400">
+                    No runs yet.
+                  </p>
+                  <table v-else class="w-full text-xs">
+                    <tbody>
+                      <tr v-for="run in expandedRuns[d.id]" :key="run.id" class="align-top">
+                        <td class="py-1 pr-4 font-medium whitespace-nowrap">
+                          {{ run.type
+                          }}<span v-if="run.triggeredBy" title="Started by a schedule" class="ml-1">⏱</span>
+                        </td>
+                        <td class="py-1 pr-4 whitespace-nowrap" :class="runStatusClass[run.status]">
+                          {{ run.status }}
+                        </td>
+                        <td class="py-1 pr-4 whitespace-nowrap text-slate-400">
+                          {{ fmtTime(run.startedAt ?? run.createdAt) }}
+                        </td>
+                        <td class="py-1 pr-4 whitespace-nowrap text-slate-400">{{ runDuration(run) }}</td>
+                        <td class="py-1 pr-4">
+                          <Sparkline
+                            v-if="runSamples[run.id] && runSamples[run.id].length > 1"
+                            :values="runSamples[run.id]"
+                            :live="run.status === 'running'"
+                          />
+                        </td>
+                        <td
+                          class="py-1 font-mono"
+                          :class="runError(run) ? 'text-red-600' : 'text-slate-500'"
                         >
-                          {{ sc.enabled ? 'Pause' : 'Resume' }}
-                        </button>
-                        <button
-                          class="ml-3 text-red-400 hover:text-red-600"
-                          @click="removeSchedule(d, sc)"
-                        >
-                          Delete
-                        </button>
-                      </td>
-                    </tr>
-                  </tbody>
-                </table>
-              </td>
-            </tr>
-            <tr v-if="expandedRuns[d.id]" class="border-t border-slate-50 bg-slate-50">
-              <td colspan="6" class="px-6 py-3">
-                <p v-if="expandedRuns[d.id]!.length === 0" class="text-xs text-slate-400">
-                  No runs yet.
-                </p>
-                <table v-else class="w-full text-xs">
-                  <tbody>
-                    <tr v-for="run in expandedRuns[d.id]" :key="run.id" class="align-top">
-                      <td class="py-1 pr-4 font-medium whitespace-nowrap">
-                        {{ run.type
-                        }}<span v-if="run.triggeredBy" title="Started by a schedule" class="ml-1">⏱</span>
-                      </td>
-                      <td class="py-1 pr-4 whitespace-nowrap" :class="runStatusClass[run.status]">
-                        {{ run.status }}
-                      </td>
-                      <td class="py-1 pr-4 whitespace-nowrap text-slate-400">
-                        {{ fmtTime(run.startedAt ?? run.createdAt) }}
-                      </td>
-                      <td class="py-1 pr-4 whitespace-nowrap text-slate-400">{{ runDuration(run) }}</td>
-                      <td class="py-1 pr-4">
-                        <Sparkline
-                          v-if="runSamples[run.id] && runSamples[run.id].length > 1"
-                          :values="runSamples[run.id]"
-                          :live="run.status === 'running'"
-                        />
-                      </td>
-                      <td
-                        class="py-1 font-mono"
-                        :class="runError(run) ? 'text-red-600' : 'text-slate-500'"
-                      >
-                        {{ runSummary(run) || '—' }}
-                      </td>
-                    </tr>
-                  </tbody>
-                </table>
-              </td>
-            </tr>
-            <tr v-if="expandedApi[d.id]" class="border-t border-slate-50 bg-slate-50">
-              <td colspan="6" class="px-6 py-3">
-                <p class="mb-2 text-xs text-slate-500">
-                  REST endpoints for this deployment — copy into a script (curl, PowerShell, …). Auth
-                  only if the controller has a password/API key set.
-                </p>
-                <table class="w-full text-xs">
-                  <tbody>
-                    <tr v-for="e in apiEndpoints(d)" :key="e.action + e.method" class="align-top">
-                      <td class="py-1 pr-3 whitespace-nowrap text-slate-600">{{ e.action }}</td>
-                      <td class="py-1 pr-2 font-mono font-medium whitespace-nowrap">{{ e.method }}</td>
-                      <td class="py-1 pr-2 font-mono break-all text-slate-700">{{ e.url }}</td>
-                      <td class="py-1 pr-2 font-mono break-all text-slate-500">{{ e.body || '' }}</td>
-                      <td class="py-1 whitespace-nowrap">
-                        <button
-                          class="text-sky-600 hover:text-sky-800"
-                          @click="copyText(e.url, e.action + ':url')"
-                        >
-                          {{ copied === e.action + ':url' ? 'copied' : 'copy URL' }}
-                        </button>
-                        <button
-                          v-if="e.body"
-                          class="ml-2 text-sky-600 hover:text-sky-800"
-                          @click="copyText(e.body!, e.action + ':body')"
-                        >
-                          {{ copied === e.action + ':body' ? 'copied' : 'copy body' }}
-                        </button>
-                      </td>
-                    </tr>
-                  </tbody>
-                </table>
-              </td>
-            </tr>
-          </template>
-        </tbody>
-      </table>
-    </div>
+                          {{ runSummary(run) || '—' }}
+                        </td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </td>
+              </tr>
+              <tr v-if="expandedApi[d.id]" class="border-t border-slate-50 bg-slate-50">
+                <td colspan="6" class="px-6 py-3">
+                  <p class="mb-2 text-xs text-slate-500">
+                    REST endpoints for this deployment — copy into a script (curl, PowerShell, …). Auth
+                    only if the controller has a password/API key set.
+                  </p>
+                  <table class="w-full text-xs">
+                    <tbody>
+                      <tr v-for="e in apiEndpoints(d)" :key="e.action + e.method" class="align-top">
+                        <td class="py-1 pr-3 whitespace-nowrap text-slate-600">{{ e.action }}</td>
+                        <td class="py-1 pr-2 font-mono font-medium whitespace-nowrap">{{ e.method }}</td>
+                        <td class="py-1 pr-2 font-mono break-all text-slate-700">{{ e.url }}</td>
+                        <td class="py-1 pr-2 font-mono break-all text-slate-500">{{ e.body || '' }}</td>
+                        <td class="py-1 whitespace-nowrap">
+                          <button
+                            class="text-sky-600 hover:text-sky-800"
+                            @click="copyText(e.url, e.action + ':url')"
+                          >
+                            {{ copied === e.action + ':url' ? 'copied' : 'copy URL' }}
+                          </button>
+                          <button
+                            v-if="e.body"
+                            class="ml-2 text-sky-600 hover:text-sky-800"
+                            @click="copyText(e.body!, e.action + ':body')"
+                          >
+                            {{ copied === e.action + ':body' ? 'copied' : 'copy body' }}
+                          </button>
+                        </td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </td>
+              </tr>
+            </template>
+          </tbody>
+        </table>
+      </div>
+    </template>
   </div>
 </template>

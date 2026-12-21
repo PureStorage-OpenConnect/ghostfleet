@@ -6,6 +6,12 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- The Deployments page lists active deployments first and moves torn-down
+  ones into a separate "Past deployments" table below, newest teardown first,
+  greyed out. Their run history stays reachable from there.
+
 ## [1.2.1] — 2026-11-16
 
 ### Fixed
